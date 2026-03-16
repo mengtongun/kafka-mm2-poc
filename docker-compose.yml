@@ -1,0 +1,279 @@
+---
+# MirrorMaker 2 Active-Passive PoC
+# DC Cluster  : 3 KRaft brokers (dc-broker-1/2/3)
+# DR Cluster  : 3 KRaft brokers (dr-broker-1/2/3)
+# MM2 in DC   : 2 workers  (mm2-dc-1/2)  – consume from DR, produce to DC
+# MM2 in DR   : 2 workers  (mm2-dr-1/2)  – consume from DC, produce to DR
+#
+# In ACTIVE state DC is primary; DR is passive/standby.
+# MM2 workers replicate DC → DR continuously.
+# On failover, consumers/producers switch to DR; MM2 direction can be reversed.
+
+x-kafka-common: &kafka-common
+  image: confluentinc/cp-kafka:7.6.1
+  restart: unless-stopped
+
+x-mm2-common: &mm2-common
+  image: confluentinc/cp-kafka:7.6.1
+  restart: unless-stopped
+  entrypoint: ["/bin/bash", "-c"]
+
+networks:
+  kafka-net:
+    driver: bridge
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DC CLUSTER  (Node IDs 1-3, Cluster ID fixed with CLUSTER_ID env)
+# ─────────────────────────────────────────────────────────────────────────────
+services:
+
+  dc-broker-1:
+    <<: *kafka-common
+    container_name: dc-broker-1
+    hostname: dc-broker-1
+    networks: [kafka-net]
+    ports:
+      - "19092:19092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@dc-broker-1:9093,2@dc-broker-2:9093,3@dc-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dc-broker-1:9092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dc-cluster-id-00000001"
+    volumes:
+      - dc-broker-1-data:/var/lib/kafka/data
+
+  dc-broker-2:
+    <<: *kafka-common
+    container_name: dc-broker-2
+    hostname: dc-broker-2
+    networks: [kafka-net]
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@dc-broker-1:9093,2@dc-broker-2:9093,3@dc-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dc-broker-2:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dc-cluster-id-00000001"
+    volumes:
+      - dc-broker-2-data:/var/lib/kafka/data
+
+  dc-broker-3:
+    <<: *kafka-common
+    container_name: dc-broker-3
+    hostname: dc-broker-3
+    networks: [kafka-net]
+    ports:
+      - "39092:39092"
+    environment:
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@dc-broker-1:9093,2@dc-broker-2:9093,3@dc-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:39092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dc-broker-3:9092,EXTERNAL://localhost:39092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dc-cluster-id-00000001"
+    volumes:
+      - dc-broker-3-data:/var/lib/kafka/data
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DR CLUSTER  (Node IDs 11-13 to avoid any ID conflict, different CLUSTER_ID)
+# ─────────────────────────────────────────────────────────────────────────────
+
+  dr-broker-1:
+    <<: *kafka-common
+    container_name: dr-broker-1
+    hostname: dr-broker-1
+    networks: [kafka-net]
+    ports:
+      - "19093:19093"
+    environment:
+      KAFKA_NODE_ID: 11
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "11@dr-broker-1:9093,12@dr-broker-2:9093,13@dr-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:19093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dr-broker-1:9092,EXTERNAL://localhost:19093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dr-cluster-id-00000002"
+    volumes:
+      - dr-broker-1-data:/var/lib/kafka/data
+
+  dr-broker-2:
+    <<: *kafka-common
+    container_name: dr-broker-2
+    hostname: dr-broker-2
+    networks: [kafka-net]
+    ports:
+      - "29093:29093"
+    environment:
+      KAFKA_NODE_ID: 12
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "11@dr-broker-1:9093,12@dr-broker-2:9093,13@dr-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dr-broker-2:9092,EXTERNAL://localhost:29093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dr-cluster-id-00000002"
+    volumes:
+      - dr-broker-2-data:/var/lib/kafka/data
+
+  dr-broker-3:
+    <<: *kafka-common
+    container_name: dr-broker-3
+    hostname: dr-broker-3
+    networks: [kafka-net]
+    ports:
+      - "39093:39093"
+    environment:
+      KAFKA_NODE_ID: 13
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "11@dr-broker-1:9093,12@dr-broker-2:9093,13@dr-broker-3:9093"
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:39093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://dr-broker-3:9092,EXTERNAL://localhost:39093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: "dr-cluster-id-00000002"
+    volumes:
+      - dr-broker-3-data:/var/lib/kafka/data
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MM2 – DC SIDE  (consume from DR cluster, produce to DC cluster)
+# These replicate the DC→DR direction when DC is primary.
+# Each worker runs as a Kafka Connect distributed instance.
+# ─────────────────────────────────────────────────────────────────────────────
+
+  mm2-dc-1:
+    <<: *mm2-common
+    container_name: mm2-dc-1
+    hostname: mm2-dc-1
+    networks: [kafka-net]
+    depends_on:
+      - dc-broker-1
+      - dc-broker-2
+      - dc-broker-3
+      - dr-broker-1
+      - dr-broker-2
+      - dr-broker-3
+    volumes:
+      - ./config/mm2/dc:/etc/mm2
+    command:
+      - |
+        echo "Waiting for brokers..." && sleep 30
+        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+
+  mm2-dc-2:
+    <<: *mm2-common
+    container_name: mm2-dc-2
+    hostname: mm2-dc-2
+    networks: [kafka-net]
+    depends_on:
+      - dc-broker-1
+      - dc-broker-2
+      - dc-broker-3
+      - dr-broker-1
+      - dr-broker-2
+      - dr-broker-3
+    volumes:
+      - ./config/mm2/dc:/etc/mm2
+    command:
+      - |
+        echo "Waiting for brokers..." && sleep 35
+        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MM2 – DR SIDE  (consume from DC cluster, produce to DR cluster)
+# Active direction: DC is primary so these workers keep DR in sync.
+# On failover flip the active role to DR; mm2-dc workers take over opposite.
+# ─────────────────────────────────────────────────────────────────────────────
+
+  mm2-dr-1:
+    <<: *mm2-common
+    container_name: mm2-dr-1
+    hostname: mm2-dr-1
+    networks: [kafka-net]
+    depends_on:
+      - dc-broker-1
+      - dc-broker-2
+      - dc-broker-3
+      - dr-broker-1
+      - dr-broker-2
+      - dr-broker-3
+    volumes:
+      - ./config/mm2/dr:/etc/mm2
+    command:
+      - |
+        echo "Waiting for brokers..." && sleep 30
+        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+
+  mm2-dr-2:
+    <<: *mm2-common
+    container_name: mm2-dr-2
+    hostname: mm2-dr-2
+    networks: [kafka-net]
+    depends_on:
+      - dc-broker-1
+      - dc-broker-2
+      - dc-broker-3
+      - dr-broker-1
+      - dr-broker-2
+      - dr-broker-3
+    volumes:
+      - ./config/mm2/dr:/etc/mm2
+    command:
+      - |
+        echo "Waiting for brokers..." && sleep 35
+        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+
+# ─────────────────────────────────────────────────────────────────────────────
+volumes:
+  dc-broker-1-data:
+  dc-broker-2-data:
+  dc-broker-3-data:
+  dr-broker-1-data:
+  dr-broker-2-data:
+  dr-broker-3-data:
