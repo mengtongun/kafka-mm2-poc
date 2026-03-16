@@ -104,7 +104,38 @@ sends 10 messages to each, and waits for MM2 to mirror them to DR.
 The smoke test produces timestamped messages to DC and confirms they appear in
 the mirrored DR topic within 60 seconds.
 
-### 4. Check replication status
+### 4. Run the failover lag scenario (recommended)
+
+```bash
+./scripts/poc-scenario.sh
+```
+
+This guided 8-phase scenario demonstrates exactly what happens when MM2 has not
+fully caught up at the moment of failover:
+
+| Phase | What happens |
+|-------|-------------|
+| 1 | Bootstrap — verify all 10 containers healthy |
+| 2 | Producer writes orders 1001–1050 to DC |
+| 3 | Consumer group reads and commits all 50 on DC |
+| 4 | MM2 mirrors 1001–1035 (35 messages), then is **paused** (simulating lag) |
+| 5 | Snapshot — DC vs DR state side-by-side |
+| 6 | DC cluster **stopped** (simulating datacenter failure) |
+| 7 | Consumer resumes on DR — observes **duplicates** (1001–1035) and **lost** orders (1036–1050) |
+| 8 | Root cause analysis and mitigation recommendations printed |
+
+To reset the environment after the scenario:
+
+```bash
+# Restore paused/stopped containers
+docker compose start dc-broker-1 dc-broker-2 dc-broker-3
+docker unpause mm2-dc-1 mm2-dc-2 mm2-dr-1 mm2-dr-2
+
+# Or full clean reset
+./scripts/poc-scenario.sh --reset && docker compose up -d
+```
+
+### 5. Check replication status
 
 ```bash
 ./scripts/failover-switch.sh status
@@ -256,3 +287,4 @@ kafka-mm2-poc/
 | High replication lag | Check network; increase `tasks.max` in mm2.properties |
 | Duplicate messages after failback | Expected for at-least-once delivery; use idempotent consumers |
 | KRaft leader election slow | Wait up to 30 s on first boot; normal behaviour |
+| `CLUSTER_ID` UUID error on broker start | Each broker's `CLUSTER_ID` must be a 22-char URL-safe base64 UUID; plain strings are rejected by KRaft |

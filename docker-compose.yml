@@ -17,6 +17,10 @@ x-mm2-common: &mm2-common
   image: confluentinc/cp-kafka:7.6.1
   restart: unless-stopped
   entrypoint: ["/bin/bash", "-c"]
+  environment:
+    # connect-mirror-maker derives log4j path as /usr/bin/../config/... which
+    # does not exist in this image. Override it to the correct Confluent path.
+    KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
 
 networks:
   kafka-net:
