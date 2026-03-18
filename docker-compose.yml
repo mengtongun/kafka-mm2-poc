@@ -196,6 +196,8 @@ services:
     container_name: mm2-dc-1
     hostname: mm2-dc-1
     networks: [kafka-net]
+    ports:
+      - "18083:8083"   # DC-side Connect REST API (primary worker)
     depends_on:
       - dc-broker-1
       - dc-broker-2
@@ -203,6 +205,9 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
+    environment:
+      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
+      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dc-1
     volumes:
       - ./config/mm2/dc:/etc/mm2
     command:
@@ -222,6 +227,9 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
+    environment:
+      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
+      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dc-2
     volumes:
       - ./config/mm2/dc:/etc/mm2
     command:
@@ -240,6 +248,8 @@ services:
     container_name: mm2-dr-1
     hostname: mm2-dr-1
     networks: [kafka-net]
+    ports:
+      - "28083:8083"   # DR-side Connect REST API (primary worker)
     depends_on:
       - dc-broker-1
       - dc-broker-2
@@ -247,6 +257,9 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
+    environment:
+      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
+      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dr-1
     volumes:
       - ./config/mm2/dr:/etc/mm2
     command:
@@ -266,12 +279,49 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
+    environment:
+      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
+      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dr-2
     volumes:
       - ./config/mm2/dr:/etc/mm2
     command:
       - |
         echo "Waiting for brokers..." && sleep 35
         /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+
+# ─────────────────────────────────────────────────────────────────────────────
+# KAFKA UI  – browse both clusters, topics, messages, consumer groups, offsets
+# DC cluster: http://localhost:8080  →  select "DC-Cluster" in the top-left
+# DR cluster: same UI              →  select "DR-Cluster"
+# ─────────────────────────────────────────────────────────────────────────────
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    hostname: kafka-ui
+    restart: unless-stopped
+    networks: [kafka-net]
+    ports:
+      - "8080:8080"
+    depends_on:
+      - dc-broker-1
+      - dc-broker-2
+      - dc-broker-3
+      - dr-broker-1
+      - dr-broker-2
+      - dr-broker-3
+      - mm2-dc-1
+      - mm2-dr-1
+    environment:
+      KAFKA_CLUSTERS_0_NAME: DC-Cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: dc-broker-1:9092,dc-broker-2:9092,dc-broker-3:9092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: mm2-dc
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://mm2-dc-1:8083
+      KAFKA_CLUSTERS_1_NAME: DR-Cluster
+      KAFKA_CLUSTERS_1_BOOTSTRAPSERVERS: dr-broker-1:9092,dr-broker-2:9092,dr-broker-3:9092
+      KAFKA_CLUSTERS_1_KAFKACONNECT_0_NAME: mm2-dr
+      KAFKA_CLUSTERS_1_KAFKACONNECT_0_ADDRESS: http://mm2-dr-1:8083
+      DYNAMIC_CONFIG_ENABLED: "true"
 
 # ─────────────────────────────────────────────────────────────────────────────
 volumes:
