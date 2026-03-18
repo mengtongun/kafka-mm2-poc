@@ -1,0 +1,16 @@
+{
+  "name": "dc.MirrorCheckpointConnector",
+  "config": {
+    "connector.class": "org.apache.kafka.connect.mirror.MirrorCheckpointConnector",
+    "source.cluster.alias": "dc",
+    "target.cluster.alias": "dr",
+    "source.cluster.bootstrap.servers": "dc-broker-1:9092,dc-broker-2:9092,dc-broker-3:9092",
+    "target.cluster.bootstrap.servers": "dr-broker-1:9092,dr-broker-2:9092,dr-broker-3:9092",
+    "groups": ".*",
+    "replication.policy.class": "org.apache.kafka.connect.mirror.IdentityReplicationPolicy",
+    "sync.group.offsets.enabled": "true",
+    "sync.group.offsets.interval.seconds": "60",
+    "emit.checkpoints.enabled": "true",
+    "tasks.max": "4"
+  }
+}

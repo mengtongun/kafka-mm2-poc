@@ -18,8 +18,6 @@ x-mm2-common: &mm2-common
   restart: unless-stopped
   entrypoint: ["/bin/bash", "-c"]
   environment:
-    # connect-mirror-maker derives log4j path as /usr/bin/../config/... which
-    # does not exist in this image. Override it to the correct Confluent path.
     KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
 
 networks:
@@ -205,15 +203,28 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
-    environment:
-      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
-      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dc-1
     volumes:
       - ./config/mm2/dc:/etc/mm2
     command:
       - |
-        echo "Waiting for brokers..." && sleep 30
-        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+        echo "Waiting for brokers to be ready..." && sleep 30
+        /usr/bin/connect-distributed /etc/mm2/worker.properties &
+        CONNECT_PID=$!
+        echo "Waiting for Connect REST API..."
+        until curl -sf http://localhost:8083/connectors > /dev/null 2>&1; do sleep 2; done
+        echo "Registering MM2 connectors..."
+        for f in /etc/mm2/connectors/*.json; do
+          NAME=$(grep -o '"name" *: *"[^"]*"' "$f" | sed 's/.*"\([^"]*\)".*/\1/')
+          if curl -sf "http://localhost:8083/connectors/$NAME" > /dev/null 2>&1; then
+            echo "  [$NAME] already registered."
+          else
+            echo "  Creating [$NAME]..."
+            curl -s -X POST http://localhost:8083/connectors \
+              -H 'Content-Type: application/json' -d @"$f"
+            echo
+          fi
+        done
+        wait $CONNECT_PID
 
   mm2-dc-2:
     <<: *mm2-common
@@ -227,15 +238,12 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
-    environment:
-      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
-      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dc-2
     volumes:
       - ./config/mm2/dc:/etc/mm2
     command:
       - |
-        echo "Waiting for brokers..." && sleep 35
-        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+        echo "Waiting for brokers to be ready..." && sleep 35
+        exec /usr/bin/connect-distributed /etc/mm2/worker.properties
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MM2 – DR SIDE  (consume from DC cluster, produce to DR cluster)
@@ -257,15 +265,12 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
-    environment:
-      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
-      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dr-1
     volumes:
       - ./config/mm2/dr:/etc/mm2
     command:
       - |
-        echo "Waiting for brokers..." && sleep 30
-        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+        echo "Waiting for brokers to be ready..." && sleep 30
+        exec /usr/bin/connect-distributed /etc/mm2/worker.properties
 
   mm2-dr-2:
     <<: *mm2-common
@@ -279,15 +284,12 @@ services:
       - dr-broker-1
       - dr-broker-2
       - dr-broker-3
-    environment:
-      KAFKA_LOG4J_OPTS: "-Dlog4j.configuration=file:/etc/kafka/connect-log4j.properties"
-      CONNECT_REST_ADVERTISED_HOST_NAME: mm2-dr-2
     volumes:
       - ./config/mm2/dr:/etc/mm2
     command:
       - |
-        echo "Waiting for brokers..." && sleep 35
-        /usr/bin/connect-mirror-maker /etc/mm2/mm2.properties
+        echo "Waiting for brokers to be ready..." && sleep 35
+        exec /usr/bin/connect-distributed /etc/mm2/worker.properties
 
 # ─────────────────────────────────────────────────────────────────────────────
 # KAFKA UI  – browse both clusters, topics, messages, consumer groups, offsets

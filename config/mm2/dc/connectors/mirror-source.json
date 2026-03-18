@@ -1,0 +1,17 @@
+{
+  "name": "dc.MirrorSourceConnector",
+  "config": {
+    "connector.class": "org.apache.kafka.connect.mirror.MirrorSourceConnector",
+    "source.cluster.alias": "dc",
+    "target.cluster.alias": "dr",
+    "source.cluster.bootstrap.servers": "dc-broker-1:9092,dc-broker-2:9092,dc-broker-3:9092",
+    "target.cluster.bootstrap.servers": "dr-broker-1:9092,dr-broker-2:9092,dr-broker-3:9092",
+    "topics": "app\\..*,business\\..*",
+    "replication.factor": "3",
+    "replication.policy.class": "org.apache.kafka.connect.mirror.IdentityReplicationPolicy",
+    "sync.topic.configs.enabled": "true",
+    "sync.topic.acls.enabled": "false",
+    "tasks.max": "4",
+    "consumer.poll.timeout.ms": "1000"
+  }
+}

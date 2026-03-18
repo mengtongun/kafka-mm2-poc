@@ -1,0 +1,12 @@
+{
+  "name": "dr.MirrorHeartbeatConnector",
+  "config": {
+    "connector.class": "org.apache.kafka.connect.mirror.MirrorHeartbeatConnector",
+    "source.cluster.alias": "dr",
+    "target.cluster.alias": "dc",
+    "source.cluster.bootstrap.servers": "dr-broker-1:9092,dr-broker-2:9092,dr-broker-3:9092",
+    "target.cluster.bootstrap.servers": "dc-broker-1:9092,dc-broker-2:9092,dc-broker-3:9092",
+    "replication.policy.class": "org.apache.kafka.connect.mirror.IdentityReplicationPolicy",
+    "tasks.max": "1"
+  }
+}
